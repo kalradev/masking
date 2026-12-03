@@ -37,6 +37,9 @@ const convertDownloadAll = document.getElementById("convert-download-all");
 const convertFileResults = document.getElementById("convert-file-results");
 const convertDropTitle = document.getElementById("convert-drop-title");
 const convertDropHint = document.getElementById("convert-drop-hint");
+const jpgOrderStep = document.getElementById("jpg-order-step");
+const jpgOrderList = document.getElementById("jpg-order-list");
+let jpgDragIndex = null;
 const mergeForm = document.getElementById("merge-form");
 const mergeFileInput = document.getElementById("merge-file");
 const mergeDropzone = document.getElementById("merge-dropzone");
@@ -629,6 +632,19 @@ function syncConvert() {
     convertDropHint.textContent = "or click to choose one or more Word files";
     convertBtn.textContent =
       convertFiles.length > 1 ? `Convert ${convertFiles.length} files` : "Convert to PDF";
+  } else if (dir === "jpg-to-pdf") {
+    convertFileInput.accept = ".jpg,.jpeg,image/jpeg";
+    convertDropTitle.textContent = "Drop JPG files here";
+    convertDropHint.textContent = "or click to choose one or more JPG files";
+    convertBtn.textContent =
+      convertFiles.length > 1 ? `Convert ${convertFiles.length} JPGs to PDF` : "Convert to PDF";
+  }
+  const showOrder = dir === "jpg-to-pdf" && convertFiles.length > 0;
+  jpgOrderStep.classList.toggle("hidden", !showOrder);
+  if (showOrder) {
+    renderJpgOrder();
+  } else {
+    jpgOrderList.innerHTML = "";
   }
 }
 
@@ -666,6 +682,11 @@ function isPdfFile(file) {
   );
 }
 
+function isJpgFile(file) {
+  const name = (file?.name || "").toLowerCase();
+  return Boolean(file && (name.endsWith(".jpg") || name.endsWith(".jpeg") || file.type === "image/jpeg"));
+}
+
 function isWordFile(file) {
   const name = (file?.name || "").toLowerCase();
   return Boolean(
@@ -686,12 +707,20 @@ function takeConvertFiles(fileList) {
   }
   const dir = currentConvertDir();
   const filtered =
-    dir === "word-to-pdf" ? files.filter(isWordFile) : files.filter(isPdfFile);
+    dir === "word-to-pdf"
+      ? files.filter(isWordFile)
+      : dir === "jpg-to-pdf"
+        ? files.filter(isJpgFile)
+        : files.filter(isPdfFile);
   if (!filtered.length) {
     convertFileInput.value = "";
     setConvertFiles([]);
     convertStatus.textContent =
-      dir === "word-to-pdf" ? "Only Word files (.doc / .docx) are allowed." : "Only PDF files are allowed.";
+      dir === "word-to-pdf"
+        ? "Only Word files (.doc / .docx) are allowed."
+        : dir === "jpg-to-pdf"
+          ? "Only JPG files (.jpg / .jpeg) are allowed."
+          : "Only PDF files are allowed.";
     return;
   }
   if (filtered.length > MAX_FILES) {
@@ -740,6 +769,92 @@ convertDropzone.addEventListener("drop", (event) => {
   takeConvertFiles(event.dataTransfer.files);
 });
 
+function moveConvertFile(from, to) {
+  if (from < 0 || to < 0 || from >= convertFiles.length || to >= convertFiles.length || from === to) {
+    return;
+  }
+  const [item] = convertFiles.splice(from, 1);
+  convertFiles.splice(to, 0, item);
+  setConvertFiles(convertFiles);
+}
+
+function renderJpgOrder() {
+  jpgOrderList.innerHTML = convertFiles
+    .map(
+      (file, index) => `
+      <li class="merge-item" draggable="true" data-index="${index}">
+        <span class="merge-handle" aria-hidden="true">⋮⋮</span>
+        <span class="merge-index">${index + 1}</span>
+        <span class="merge-name" title="${file.name}">${file.name}</span>
+        <div class="merge-controls">
+          <button type="button" class="jpg-up" data-index="${index}" ${index === 0 ? "disabled" : ""} title="Move up">↑</button>
+          <button type="button" class="jpg-down" data-index="${index}" ${index === convertFiles.length - 1 ? "disabled" : ""} title="Move down">↓</button>
+        </div>
+      </li>`
+    )
+    .join("");
+}
+
+jpgOrderList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-index]");
+  if (!button) {
+    return;
+  }
+  event.preventDefault();
+  const index = Number(button.dataset.index);
+  if (Number.isNaN(index)) {
+    return;
+  }
+  if (button.classList.contains("jpg-up")) {
+    moveConvertFile(index, index - 1);
+  } else if (button.classList.contains("jpg-down")) {
+    moveConvertFile(index, index + 1);
+  }
+});
+
+jpgOrderList.addEventListener("dragstart", (event) => {
+  const item = event.target.closest(".merge-item");
+  if (!item) {
+    return;
+  }
+  jpgDragIndex = Number(item.dataset.index);
+  item.classList.add("dragging");
+  event.dataTransfer.effectAllowed = "move";
+  try {
+    event.dataTransfer.setData("text/plain", String(jpgDragIndex));
+  } catch (_error) {
+    // Some browsers reject setData during certain drag starts.
+  }
+});
+
+jpgOrderList.addEventListener("dragend", () => {
+  jpgDragIndex = null;
+  jpgOrderList.querySelectorAll(".merge-item").forEach((item) => {
+    item.classList.remove("dragging", "drag-over");
+  });
+});
+
+jpgOrderList.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  const item = event.target.closest(".merge-item");
+  if (!item) {
+    return;
+  }
+  jpgOrderList.querySelectorAll(".merge-item").forEach((row) => {
+    row.classList.toggle("drag-over", row === item);
+  });
+});
+
+jpgOrderList.addEventListener("drop", (event) => {
+  event.preventDefault();
+  const item = event.target.closest(".merge-item");
+  if (!item || jpgDragIndex === null) {
+    return;
+  }
+  moveConvertFile(jpgDragIndex, Number(item.dataset.index));
+  jpgDragIndex = null;
+});
+
 function showConvertResult(data) {
   const files = data.files || [];
   convertFileResults.innerHTML = files
@@ -754,7 +869,11 @@ function showConvertResult(data) {
   } else {
     convertDownloadAll.classList.add("hidden");
   }
-  convertStats.textContent = `Converted ${files.length} file${files.length > 1 ? "s" : ""}.`;
+  if (data.page_count) {
+    convertStats.textContent = `Combined ${data.file_count} JPG${data.file_count > 1 ? "s" : ""} into ${data.page_count} page${data.page_count > 1 ? "s" : ""}.`;
+  } else {
+    convertStats.textContent = `Converted ${files.length} file${files.length > 1 ? "s" : ""}.`;
+  }
   convertResult.classList.remove("hidden");
   convertStatus.textContent = files.length > 1 ? "Done. Download all below." : "Done.";
 }
@@ -762,7 +881,7 @@ function showConvertResult(data) {
 convertForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!currentConvertDir()) {
-    convertStatus.textContent = "Choose PDF → Word or Word → PDF first.";
+    convertStatus.textContent = "Choose a conversion first.";
     return;
   }
   if (!convertFiles.length) {

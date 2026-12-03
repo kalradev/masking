@@ -1649,6 +1649,11 @@ def is_word_name(name: str) -> bool:
     return lower.endswith(".docx") or lower.endswith(".doc")
 
 
+def is_jpg_name(name: str) -> bool:
+    lower = (name or "").lower()
+    return lower.endswith(".jpg") or lower.endswith(".jpeg")
+
+
 def convert_stem(original: str) -> str:
     stem = Path(original or "document").stem
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._") or "document"
@@ -2552,11 +2557,136 @@ def word_to_pdf(source: Path, dest: Path) -> None:
         produced.replace(dest)
 
 
+def jpeg_orientation(path: Path) -> int:
+    """Read the EXIF orientation tag so phone photos stay upright."""
+    try:
+        data = path.read_bytes()
+    except Exception:
+        return 1
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return 1
+    index = 2
+    while index + 4 < len(data):
+        if data[index] != 0xFF:
+            break
+        marker = data[index + 1]
+        if marker in {0xDA, 0xD9}:
+            break
+        size = int.from_bytes(data[index + 2 : index + 4], "big")
+        if size < 2 or index + 2 + size > len(data):
+            break
+        if marker == 0xE1 and data[index + 4 : index + 10] == b"Exif\x00\x00":
+            return _exif_orientation(data[index + 10 : index + 2 + size])
+        index += 2 + size
+    return 1
+
+
+def _exif_orientation(tiff: bytes) -> int:
+    if len(tiff) < 8:
+        return 1
+    if tiff[:2] == b"II":
+        endian = "little"
+    elif tiff[:2] == b"MM":
+        endian = "big"
+    else:
+        return 1
+    if int.from_bytes(tiff[2:4], endian) != 42:
+        return 1
+    offset = int.from_bytes(tiff[4:8], endian)
+    if offset + 2 > len(tiff):
+        return 1
+    count = int.from_bytes(tiff[offset : offset + 2], endian)
+    entry = offset + 2
+    for _ in range(count):
+        if entry + 12 > len(tiff):
+            break
+        tag = int.from_bytes(tiff[entry : entry + 2], endian)
+        if tag == 0x0112:
+            value = int.from_bytes(tiff[entry + 8 : entry + 10], endian)
+            return value if 1 <= value <= 8 else 1
+        entry += 12
+    return 1
+
+
+def images_to_pdf(sources: list[Path], dest: Path) -> int:
+    """Put each JPG on its own PDF page at the original pixel size, without recompressing."""
+    if not sources:
+        raise RuntimeError("Upload at least one JPG.")
+    out = fitz.open()
+    try:
+        for source in sources:
+            data = source.read_bytes()
+            try:
+                pix = fitz.Pixmap(data)
+            except Exception as exc:
+                raise RuntimeError(f"{source.name} is not a valid JPG.") from exc
+            width, height = pix.width, pix.height
+            pix = None
+            if width < 1 or height < 1:
+                raise RuntimeError(f"{source.name} is not a valid JPG.")
+            page = out.new_page(width=width, height=height)
+            page.insert_image(page.rect, stream=data, keep_proportion=True)
+            rotate = {3: 180, 6: 90, 8: 270}.get(jpeg_orientation(source), 0)
+            if rotate:
+                page.set_rotation(rotate)
+        if out.page_count < 1:
+            raise RuntimeError("JPG → PDF produced an empty file.")
+        out.save(str(dest), garbage=4, deflate=True)
+        return out.page_count
+    finally:
+        out.close()
+
+
+def _convert_jpgs_to_pdf(uploads):
+    originals = []
+    source_paths: list[Path] = []
+    try:
+        for uploaded in uploads:
+            original = uploaded.filename or "image.jpg"
+            if not is_jpg_name(original):
+                return jsonify({"error": f"{original} is not a JPG."}), 400
+            source_path = CONVERT_UPLOAD_DIR / f"{uuid.uuid4().hex}.jpg"
+            uploaded.save(source_path)
+            source_paths.append(source_path)
+            originals.append(original)
+
+        job_id = uuid.uuid4().hex
+        dest_path = CONVERT_OUTPUT_DIR / f"{job_id}.pdf"
+        page_count = images_to_pdf(source_paths, dest_path)
+    except Exception as exc:
+        return jsonify({"error": f"Could not convert these JPGs: {exc}"}), 500
+
+    if len(originals) == 1:
+        output_name = f"{convert_stem(originals[0])}.pdf"
+        label = originals[0]
+    else:
+        output_name = "images.pdf"
+        label = f"{len(originals)} JPG files"
+
+    return jsonify(
+        {
+            "batch_id": job_id,
+            "direction": "jpg-to-pdf",
+            "file_count": len(originals),
+            "page_count": page_count,
+            "files": [
+                {
+                    "job_id": job_id,
+                    "original_name": label,
+                    "output_name": output_name,
+                    "download_url": f"/download-converted/{job_id}?name={secure_filename(output_name)}",
+                    "mime": "application/pdf",
+                }
+            ],
+        }
+    )
+
+
 @app.post("/api/convert")
 def api_convert():
     direction = (request.form.get("direction") or "").strip().lower()
-    if direction not in {"pdf-to-word", "word-to-pdf"}:
-        return jsonify({"error": "Choose PDF → Word or Word → PDF."}), 400
+    if direction not in {"pdf-to-word", "word-to-pdf", "jpg-to-pdf"}:
+        return jsonify({"error": "Choose PDF → Word, Word → PDF, or JPG → PDF."}), 400
 
     uploads = request.files.getlist("files") or request.files.getlist("file")
     uploads = [item for item in uploads if item and item.filename]
@@ -2564,6 +2694,9 @@ def api_convert():
         return jsonify({"error": "Please upload at least one file."}), 400
     if len(uploads) > MAX_FILES:
         return jsonify({"error": f"Upload up to {MAX_FILES} files at once."}), 400
+
+    if direction == "jpg-to-pdf":
+        return _convert_jpgs_to_pdf(uploads)
 
     batch_id = uuid.uuid4().hex
     results = []

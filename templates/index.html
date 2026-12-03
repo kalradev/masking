@@ -120,7 +120,7 @@
           <section class="panel">
             <form id="convert-form">
               <p class="step-label">1. Choose conversion</p>
-              <div class="mode-switch" role="radiogroup" aria-label="Conversion direction">
+              <div class="mode-switch cols-3" role="radiogroup" aria-label="Conversion direction">
                 <label class="mode-card">
                   <input type="radio" name="convert-dir" value="pdf-to-word" />
                   <span>
@@ -133,6 +133,12 @@
                     <strong>Word → PDF</strong>
                   </span>
                 </label>
+                <label class="mode-card">
+                  <input type="radio" name="convert-dir" value="jpg-to-pdf" />
+                  <span>
+                    <strong>JPG → PDF</strong>
+                  </span>
+                </label>
               </div>
               <div class="dropzone-wrap hidden" id="convert-upload-step">
                 <p class="step-label">2. Upload files</p>
@@ -143,6 +149,10 @@
                   <em id="convert-file-name">No file selected</em>
                 </label>
                 <button type="button" id="convert-clear" class="clear-pdf hidden">Clear files</button>
+                <div id="jpg-order-step" class="hidden">
+                  <p class="step-label">3. Arrange pages</p>
+                  <ul class="merge-list" id="jpg-order-list"></ul>
+                </div>
               </div>
 
               <button type="submit" id="convert-btn" class="hidden">Convert</button>

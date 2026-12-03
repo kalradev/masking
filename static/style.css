@@ -253,6 +253,10 @@ body {
   margin: 0 0 8px;
 }
 
+.mode-switch.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .mode-card {
   display: flex;
   gap: 10px;
@@ -378,7 +382,8 @@ fieldset input {
 }
 
 @media (max-width: 720px) {
-  .mode-switch {
+  .mode-switch,
+  .mode-switch.cols-3 {
     grid-template-columns: 1fr;
   }
 }
