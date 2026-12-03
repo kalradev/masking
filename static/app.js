@@ -23,6 +23,19 @@ const formatHint = document.getElementById("format-hint");
 const pageMasking = document.getElementById("page-masking");
 const pageConvert = document.getElementById("page-convert");
 const pageMerge = document.getElementById("page-merge");
+const pageJpgBulk = document.getElementById("page-jpgbulk");
+const jpgBulkForm = document.getElementById("jpgbulk-form");
+const jpgBulkFileInput = document.getElementById("jpgbulk-file");
+const jpgBulkDropzone = document.getElementById("jpgbulk-dropzone");
+const jpgBulkFileName = document.getElementById("jpgbulk-file-name");
+const jpgBulkBtn = document.getElementById("jpgbulk-btn");
+const jpgBulkClear = document.getElementById("jpgbulk-clear");
+const jpgBulkStatus = document.getElementById("jpgbulk-status");
+const jpgBulkResult = document.getElementById("jpgbulk-result");
+const jpgBulkStats = document.getElementById("jpgbulk-stats");
+const jpgBulkDownloadAll = document.getElementById("jpgbulk-download-all");
+const jpgBulkFileResults = document.getElementById("jpgbulk-file-results");
+let jpgBulkFiles = [];
 const convertForm = document.getElementById("convert-form");
 const convertFileInput = document.getElementById("convert-file");
 const convertDropzone = document.getElementById("convert-dropzone");
@@ -105,6 +118,7 @@ function showPage(page) {
   pageMasking.classList.toggle("hidden", page !== "masking");
   pageConvert.classList.toggle("hidden", page !== "convert");
   pageMerge.classList.toggle("hidden", page !== "merge");
+  pageJpgBulk.classList.toggle("hidden", page !== "jpgbulk");
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.page === page);
   });
@@ -118,6 +132,9 @@ function showPage(page) {
   if (page !== "merge") {
     clearMergeFiles();
     mergeResult.classList.add("hidden");
+  }
+  if (page !== "jpgbulk") {
+    clearJpgBulk();
   }
 }
 
@@ -1120,3 +1137,122 @@ mergeForm.addEventListener("submit", async (event) => {
 });
 
 syncMerge();
+
+function syncJpgBulk() {
+  const count = jpgBulkFiles.length;
+  jpgBulkClear.classList.toggle("hidden", count < 1);
+  jpgBulkBtn.classList.toggle("hidden", count < 1);
+  if (count < 1) {
+    jpgBulkFileName.textContent = "No file selected";
+    jpgBulkBtn.textContent = "Convert to PDFs";
+  } else if (count === 1) {
+    jpgBulkFileName.textContent = jpgBulkFiles[0].name;
+    jpgBulkBtn.textContent = "Convert to PDF";
+  } else {
+    jpgBulkFileName.textContent = `${count} files selected`;
+    jpgBulkBtn.textContent = `Convert ${count} JPGs to separate PDFs`;
+  }
+}
+
+function clearJpgBulk() {
+  jpgBulkFiles = [];
+  jpgBulkFileInput.value = "";
+  jpgBulkStatus.textContent = "";
+  jpgBulkResult.classList.add("hidden");
+  jpgBulkDownloadAll.classList.add("hidden");
+  jpgBulkDownloadAll.href = "#";
+  jpgBulkFileResults.innerHTML = "";
+  jpgBulkStats.textContent = "";
+  syncJpgBulk();
+}
+
+function takeJpgBulkFiles(fileList) {
+  const files = Array.from(fileList || []).filter(isJpgFile);
+  if (!files.length) {
+    jpgBulkStatus.textContent = "Only JPG files (.jpg / .jpeg) are allowed.";
+    return;
+  }
+  const next = jpgBulkFiles.concat(files);
+  if (next.length > MAX_FILES) {
+    jpgBulkStatus.textContent = `Upload up to ${MAX_FILES} JPGs at once.`;
+    return;
+  }
+  jpgBulkFiles = next;
+  jpgBulkStatus.textContent = "";
+  jpgBulkResult.classList.add("hidden");
+  syncJpgBulk();
+}
+
+jpgBulkFileInput.addEventListener("change", () => {
+  takeJpgBulkFiles(jpgBulkFileInput.files);
+  jpgBulkFileInput.value = "";
+});
+
+jpgBulkClear.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  clearJpgBulk();
+});
+
+["dragenter", "dragover"].forEach((eventName) => {
+  jpgBulkDropzone.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    jpgBulkDropzone.classList.add("dragover");
+  });
+});
+
+["dragleave", "drop"].forEach((eventName) => {
+  jpgBulkDropzone.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    jpgBulkDropzone.classList.remove("dragover");
+  });
+});
+
+jpgBulkDropzone.addEventListener("drop", (event) => {
+  takeJpgBulkFiles(event.dataTransfer.files);
+});
+
+jpgBulkForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!jpgBulkFiles.length) {
+    jpgBulkStatus.textContent = "Choose JPG files first.";
+    return;
+  }
+
+  jpgBulkBtn.disabled = true;
+  jpgBulkResult.classList.add("hidden");
+  jpgBulkStatus.textContent =
+    jpgBulkFiles.length > 1 ? `Converting ${jpgBulkFiles.length} JPGs...` : "Converting...";
+
+  try {
+    const body = new FormData();
+    jpgBulkFiles.forEach((file) => body.append("files", file));
+    const response = await fetch("/api/jpg-bulk", { method: "POST", body });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || "Conversion failed.");
+    }
+    const files = data.files || [];
+    jpgBulkFileResults.innerHTML = files
+      .map(
+        (item) =>
+          `<li><span>${item.original_name} → ${item.output_name}</span><a href="${item.download_url}" download>Download</a></li>`
+      )
+      .join("");
+    if (data.zip_url && files.length > 1) {
+      jpgBulkDownloadAll.href = data.zip_url;
+      jpgBulkDownloadAll.classList.remove("hidden");
+    } else {
+      jpgBulkDownloadAll.classList.add("hidden");
+    }
+    jpgBulkStats.textContent = `Created ${files.length} separate PDF${files.length > 1 ? "s" : ""}.`;
+    jpgBulkResult.classList.remove("hidden");
+    jpgBulkStatus.textContent = files.length > 1 ? "Done. Download all below." : "Done.";
+  } catch (error) {
+    jpgBulkStatus.textContent = error.message;
+  } finally {
+    jpgBulkBtn.disabled = false;
+  }
+});
+
+syncJpgBulk();

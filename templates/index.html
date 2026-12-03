@@ -16,6 +16,7 @@
           <button type="button" class="nav-btn active" data-page="masking">Masking</button>
           <button type="button" class="nav-btn" data-page="convert">Convert</button>
           <button type="button" class="nav-btn" data-page="merge">Merge</button>
+          <button type="button" class="nav-btn" data-page="jpgbulk">Bulk JPG</button>
         </nav>
       </aside>
 
@@ -212,6 +213,42 @@
                 <a class="download" id="merge-download" href="#" download="merged.pdf">Download</a>
               </div>
             </div>
+          </section>
+        </div>
+
+        <div id="page-jpgbulk" class="page hidden">
+          <header class="hero">
+            <p class="eyebrow">Image conversion</p>
+            <h1>Bulk JPG → PDF</h1>
+          </header>
+
+          <section class="panel">
+            <form id="jpgbulk-form">
+              <p class="step-label">1. Upload JPGs</p>
+              <label class="dropzone" id="jpgbulk-dropzone">
+                <input type="file" id="jpgbulk-file" name="files" accept=".jpg,.jpeg,image/jpeg" multiple hidden />
+                <strong>Drop JPG files here</strong>
+                <span>or click to choose one or more JPGs</span>
+                <em id="jpgbulk-file-name">No file selected</em>
+              </label>
+              <button type="button" id="jpgbulk-clear" class="clear-pdf hidden">Clear files</button>
+
+              <button type="submit" id="jpgbulk-btn" class="hidden">Convert to PDFs</button>
+              <p class="status" id="jpgbulk-status"></p>
+            </form>
+          </section>
+
+          <section class="result hidden" id="jpgbulk-result">
+            <div class="result-bar">
+              <div>
+                <h2>Converted PDFs</h2>
+                <p id="jpgbulk-stats"></p>
+              </div>
+              <div class="actions">
+                <a class="download hidden" id="jpgbulk-download-all" href="#" download="jpg_pdfs.zip">Download all (zip)</a>
+              </div>
+            </div>
+            <ul class="file-results" id="jpgbulk-file-results"></ul>
           </section>
         </div>
       </main>

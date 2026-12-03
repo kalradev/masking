@@ -2682,6 +2682,58 @@ def _convert_jpgs_to_pdf(uploads):
     )
 
 
+@app.post("/api/jpg-bulk")
+def api_jpg_bulk():
+    """Bulk JPG page: every JPG becomes its own PDF and all PDFs come back in one zip."""
+    uploads = request.files.getlist("files") or request.files.getlist("file")
+    uploads = [item for item in uploads if item and item.filename]
+    if not uploads:
+        return jsonify({"error": "Please upload at least one JPG."}), 400
+    if len(uploads) > MAX_FILES:
+        return jsonify({"error": f"Upload up to {MAX_FILES} JPGs at once."}), 400
+
+    batch_id = uuid.uuid4().hex
+    zip_path = CONVERT_OUTPUT_DIR / f"{batch_id}.zip"
+    results = []
+
+    try:
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            used_names = set()
+            for uploaded in uploads:
+                original = uploaded.filename or "image.jpg"
+                if not is_jpg_name(original):
+                    return jsonify({"error": f"{original} is not a JPG."}), 400
+
+                job_id = uuid.uuid4().hex
+                source_path = CONVERT_UPLOAD_DIR / f"{job_id}.jpg"
+                uploaded.save(source_path)
+
+                dest_path = CONVERT_OUTPUT_DIR / f"{job_id}.pdf"
+                images_to_pdf([source_path], dest_path)
+
+                output_name = f"{convert_stem(original)}.pdf"
+                if output_name in used_names:
+                    output_name = f"{job_id[:8]}_{output_name}"
+                used_names.add(output_name)
+                archive.write(dest_path, arcname=output_name)
+                results.append(
+                    {
+                        "job_id": job_id,
+                        "original_name": original,
+                        "output_name": output_name,
+                        "download_url": f"/download-converted/{job_id}?name={secure_filename(output_name)}",
+                        "mime": "application/pdf",
+                    }
+                )
+    except Exception as exc:
+        return jsonify({"error": f"Could not convert these JPGs: {exc}"}), 500
+
+    payload = {"batch_id": batch_id, "files": results}
+    if len(results) > 1:
+        payload["zip_url"] = f"/download-converted-zip/{batch_id}"
+    return jsonify(payload)
+
+
 @app.post("/api/convert")
 def api_convert():
     direction = (request.form.get("direction") or "").strip().lower()
